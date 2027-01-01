@@ -1,58 +1,46 @@
-export class GameRoom {
-  constructor(state, env) { this.sessions = new Map(); }
-  async fetch(request) {
-    if (request.headers.get("Upgrade") !== "websocket") return new Response("WebSocket only", { status: 426 });
-    const pair = new WebSocketPair();
-    const [client, server] = Object.values(pair);
-    server.accept();
-    const id = crypto.randomUUID();
-    let name = "Guest";
-    this.sessions.set(id, { ws: server, name });
-    server.addEventListener("message", (e) => {
-      try {
-        const d = JSON.parse(e.data);
-        if (d.type === "join") {
-          name = d.name || name;
-          this.sessions.set(id, { ws: server, name });
-          server.send(JSON.stringify({ type: "welcome", id, name }));
-          this.broadcast({ type: "players", players: [...this.sessions.values()].map(s => s.name) });
-        } else this.broadcast({ ...d, from: name }, id);
-      } catch {}
-    });
-    const close = () => { this.sessions.delete(id); this.broadcast({ type: "players", players: [...this.sessions.values()].map(s => s.name) }); };
-    server.addEventListener("close", close);
-    server.addEventListener("error", close);
-    return new Response(null, { status: 101, webSocket: client });
-  }
-  broadcast(data, exceptId) {
-    const text = JSON.stringify(data);
-    for (const [id, s] of this.sessions) {
-      if (id === exceptId) continue;
-      try { s.ws.send(text); } catch {}
-    }
-  }
+export class GameRoom{
+ constructor(state,env){this.state=state;this.env=env;this.sessions=new Map()}
+ async fetch(req){
+  if(req.headers.get("Upgrade")!=="websocket")return new Response("websocket only",{status:426});
+  let pair=new WebSocketPair(),client=pair[0],server=pair[1];
+  this.state.acceptWebSocket(server);
+  let name=new URL(req.url).searchParams.get("name")||"Guest";
+  this.sessions.set(server,name);
+  server.send(JSON.stringify({type:"welcome",name}));
+  this.broadcast();
+  return new Response(null,{status:101,webSocket:client});
+ }
+ async webSocketMessage(ws,msg){
+  let name=this.sessions.get(ws)||"Guest",text=msg;
+  try{let d=JSON.parse(msg);text=d.text||msg;if(d.name){name=d.name;this.sessions.set(ws,name)}}catch(e){}
+  for(let s of this.sessions.keys()){try{s.send(JSON.stringify({type:"chat",name,text}))}catch(e){}}
+  this.broadcast();
+ }
+ async webSocketClose(ws){this.sessions.delete(ws);this.broadcast()}
+ async webSocketError(ws){this.sessions.delete(ws);this.broadcast()}
+ broadcast(){
+  let players=[...this.sessions.values()];
+  for(let s of this.sessions.keys()){try{s.send(JSON.stringify({type:"players",players}))}catch(e){}}
+ }
 }
-export default {
-  async fetch(request, env) {
-    const url = new URL(request.url);
-    const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "Content-Type, Authorization", "Access-Control-Allow-Methods": "GET, POST, OPTIONS" };
-    if (request.method === "OPTIONS") return new Response(null, { headers: cors });
-    if (url.pathname === "/" || url.pathname === "/health") return new Response("Boldmate Game Server OK", { headers: cors });
-    if (url.pathname === "/zai") {
-      const b = await request.json();
-      const r = await fetch("https://api.z.ai/api/paas/v4/chat/completions", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "Authorization": "Bearer " + b.key },
-        body: JSON.stringify({ model: "glm-4-flash-250414", messages: [
-          { role: "system", content: "آپ اردو میں جواب دیں۔ بندے کو آپ کہیں، تم نہ کہیں۔ Roman Urdu میں جواب صرف تب دیں جب بندہ خود کہے۔ ایک سیر تقریباً 933 گرام، ایک تولہ تقریباً 11.66 گرام ہوتا ہے۔" },
-          { role: "user", content: b.question }
-        ] })
-      });
-      return new Response(await r.text(), { status: r.status, headers: { ...cors, "Content-Type": "application/json" } });
-    }
-    const room = url.searchParams.get("room") || "main";
-    const id = env.ROOMS.idFromName(room);
-    const stub = env.ROOMS.get(id);
-    return stub.fetch(request);
+const cors={"Access-Control-Allow-Origin":"*","Access-Control-Allow-Methods":"GET,POST,OPTIONS","Access-Control-Allow-Headers":"Content-Type"};
+export default{
+ async fetch(req,env){
+  let url=new URL(req.url);
+  if(req.method==="OPTIONS")return new Response(null,{headers:cors});
+  if(url.pathname==="/zai"&&req.method==="POST"){
+   let b=await req.json(),models=["glm-4.5-flash","glm-4.7-flash","glm-4.6v-flash"],last=null;
+   for(let model of models){
+    let r=await fetch("https://api.z.ai/api/paas/v4/chat/completions",{method:"POST",headers:{"Content-Type":"application/json","Authorization":"Bearer "+b.key},body:JSON.stringify({model,messages:[{role:"system",content:"آپ اردو میں جواب دیں۔ بندہ Roman Urdu میں سوال کرے تب بھی جواب اردو میں دیں، صرف تب Roman Urdu میں دیں جب بندہ خود کہے۔ آپ کہہ کر بات کریں، تم نہ کہیں۔ ایک سیر تقریباً 933 گرام ہے، ایک تولہ تقریباً 11.66 گرام ہے۔"},{role:"user",content:b.question}]})});
+    let d=await r.json();last=d;
+    if(d.choices)return Response.json(d,{headers:cors});
+   }
+   return Response.json(last,{headers:cors});
   }
+  if(url.pathname.startsWith("/room/")){
+   let id=env.ROOMS.idFromName(url.pathname.split("/")[2]||"main");
+   return env.ROOMS.get(id).fetch(req);
+  }
+  return new Response("Boldmate Game Server OK",{headers:cors});
+ }
 };
