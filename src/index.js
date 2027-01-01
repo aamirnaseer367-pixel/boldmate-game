@@ -43,7 +43,7 @@ export default {
       const r = await fetch("https://api.z.ai/api/paas/v4/chat/completions", {
         method: "POST",
         headers: { "Content-Type": "application/json", "Authorization": "Bearer " + b.key },
-        body: JSON.stringify({ model: "glm-4.5-flash", messages: [
+        body: JSON.stringify({ model: "glm-4-flash-250414", messages: [
           { role: "system", content: "آپ اردو میں جواب دیں۔ بندے کو آپ کہیں، تم نہ کہیں۔ Roman Urdu میں جواب صرف تب دیں جب بندہ خود کہے۔ ایک سیر تقریباً 933 گرام، ایک تولہ تقریباً 11.66 گرام ہوتا ہے۔" },
           { role: "user", content: b.question }
         ] })
